@@ -17,8 +17,7 @@ vcpkg_from_github(
         patches/vulkan-shaders-gen.diff
         patches/vulkan-queue-fetch.diff
         patches/fused_snake.diff
-        patches/cuda-fattn-mask-shared.diff
-        patches/cuda-conv2d-simt.diff
+        patches/cuda-fattn-mask-shared.diff        
         patches/vulkan-snake.diff
 )
         # cpu: add fused snake activation (mul -> sin -> sqr -> mul -> add)
@@ -27,8 +26,9 @@ vcpkg_from_github(
         # cuda: flash-attn mask lookup for a mask shared across Q sequences
         # https://github.com/ServeurpersoCom/ggml/commit/362e2f3bb6331d8387a0f13f0f67a7f7743bdcc3
 
-        # cuda: conv2d uses SIMT whenever no MMA path is available
+        # cuda: conv2d uses SIMT whenever no MMA path is available - dropping patches/cuda-conv2d-simt.diff as only used on sm_75 or lower 
         # https://github.com/ServeurpersoCom/ggml/commit/e6b59ff2f127a23b775cb4c3d7e373c131e3aa56
+        # modified: NVIDIA without MMA stages the input as F32 (F16 kernels only) to keep the direct kernel's range
 
         # vulkan: snake dispatches over flat element index with fastdiv channel lookup
         # https://github.com/ServeurpersoCom/ggml/commit/9b044a1dabb929ba14444fab3fdff5ddebe067ee
