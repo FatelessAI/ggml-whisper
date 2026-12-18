@@ -35,8 +35,10 @@ vcpkg_from_github(
         # use the vcpkg shaderc port instead and keep using the prebuilt host vulkan-shaders-gen
 
         # cuda-shared-memory-limit.diff: CUDA_SET_SHARED_MEMORY_LIMIT no longer aborts when the driver refuses the opt-in
-        # maximum (it does with NVIDIA's DLSS NR, nvngx_dlssnr.dll, in the process); it sets the largest limit the driver
-        # takes and logs the refusal with the kernel's and the device's shared memory figures
+        # maximum (it does with NVIDIA's DLSS NR, nvngx_dlssnr.dll, in the process): it sets the exact largest limit the
+        # driver takes, once per kernel and device under a lock (a plain call: MSVC cannot resolve a template kernel through
+        # a lambda), logs the refusal, and returns the limit the kernel has;
+        # softmax and cross-entropy launch their low-shared kernels when a launch needs more, mm_ids sizes its store by it
 
 vcpkg_replace_string("${SOURCE_PATH}/src/ggml-cpu/CMakeLists.txt"
     "target_compile_options(\${GGML_CPU_FEATS_NAME} PRIVATE -fno-lto)"
