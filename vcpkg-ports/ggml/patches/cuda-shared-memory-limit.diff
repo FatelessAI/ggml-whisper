@@ -10,13 +10,13 @@
  
  #if defined(GGML_USE_HIP)
  #define GGML_COMMON_DECL_HIP
-@@ -157,21 +160,83 @@
+@@ -157,23 +160,106 @@
  
  #define CUDA_CHECK(err) CUDA_CHECK_GEN(err, cudaSuccess, cudaGetErrorString)
  
 +// CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes) raises a kernel's dynamic shared memory limit to nbytes and is the
 +// limit the kernel has on the current device, which a launcher compares with what a launch needs: it can be less
-+// than nbytes (below).
++// than nbytes (below). A launcher with no launch that needs less uses CUDA_REQUIRE_SHARED_MEMORY_LIMIT instead.
  #if !defined(GGML_USE_HIP)
 -#    define CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes)                                                       \
 -        do {                                                                                                   \
@@ -30,9 +30,10 @@
 +// Sets kernel's limit to nbytes on device, once: the limits are kept per kernel and device under one lock, so two
 +// threads (or two call sites of one kernel) never search at the same time, and a limit is never lowered. The driver
 +// can refuse a limit it takes in another process: with NVIDIA's DLSS NR (nvngx_dlssnr.dll) loaded in the process,
-+// cudaFuncSetAttribute answers the opt-in maximum with cudaErrorInvalidValue. A refusal is not fatal: the exact
-+// largest limit the driver takes between the kernel's current one and nbytes is set instead, and the refusal is
-+// logged. Returns the kernel's limit.
++// cudaFuncSetAttribute answers the opt-in maximum with cudaErrorInvalidValue. That refusal alone is not fatal: the
++// exact largest limit the driver takes between the kernel's current one and nbytes is set instead, and the refusal
++// is logged. Any other error (no image for the device, an error left by an earlier launch) aborts as CUDA_CHECK
++// does, here or during the search. Returns the kernel's limit.
 +// kernel is typed, as cudaFuncSetAttribute's own template takes it: a template kernel with a dependent argument
 +// converts to a function pointer but not to a void *. The macro below is a plain call: a lambda around a template-id
 +// that depends on the enclosing template (as softmax.cu's launcher has) is not resolved by MSVC.
@@ -61,8 +62,12 @@
 +    ggml_cuda_error("cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, nbytes)", __func__,
 +                    __FILE__, __LINE__, cudaGetErrorString(err));
 +    return nbytes;
-+#else
-+    (void) cudaGetLastError(); // not sticky: cleared so the next launch's check does not report it
+ #else
++    if (err != cudaErrorInvalidValue) {
++        ggml_cuda_error("cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, nbytes)", __func__,
++                        __FILE__, __LINE__, cudaGetErrorString(err));
++    }
++    (void) cudaGetLastError(); // the refusal is not sticky: cleared so the next launch's check does not report it
 +
 +    cudaFuncAttributes attr     = {};
 +    const cudaError_t  attr_err = cudaFuncGetAttributes(&attr, kernel);
@@ -76,12 +81,16 @@
 +    size_t lo = attr_err == cudaSuccess ? (size_t) attr.maxDynamicSharedSizeBytes : 0;
 +    size_t hi = nbytes;
 +    while (hi - lo > 1) {
-+        const size_t mid = lo + (hi - lo) / 2;
-+        if (cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) mid) == cudaSuccess) {
++        const size_t      mid     = lo + (hi - lo) / 2;
++        const cudaError_t mid_err = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) mid);
++        if (mid_err == cudaSuccess) {
 +            lo = mid;
-+        } else {
++        } else if (mid_err == cudaErrorInvalidValue) {
 +            (void) cudaGetLastError();
 +            hi = mid;
++        } else {
++            ggml_cuda_error("cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, mid)", __func__,
++                            __FILE__, __LINE__, cudaGetErrorString(mid_err));
 +        }
 +    }
 +    limits[key] = { lo, true };
@@ -96,17 +105,30 @@
 +#endif // defined(GGML_USE_MUSA)
 +}
 +
-+#    define CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes)         ggml_cuda_set_shared_memory_limit(kernel, (nbytes), #kernel, ggml_cuda_get_device())
- #else
--#    define CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes) \
+ #    define CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes) \
 -        do {                                             \
 -            GGML_UNUSED(nbytes);                         \
 -        } while (0)
++        ggml_cuda_set_shared_memory_limit(kernel, (nbytes), #kernel, ggml_cuda_get_device())
++#else
 +// HIP sets no limit: smpbo is the device's per-block shared memory, which every kernel has.
 +#    define CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes) ((size_t) (nbytes))
  #endif // !defined(GGML_USE_HIP)
  
++// For a launch with no variant that needs less shared memory: aborts, naming the kernel, when it got less than nbytes.
++static void ggml_cuda_require_shared_memory_limit(const size_t limit, const size_t nbytes, const char * name) {
++    if (limit < nbytes) {
++        GGML_ABORT("%s: %s needs %zu bytes of dynamic shared memory and the driver allows it %zu (see the warning "
++                   "above); it has no launch that needs less", __func__, name, nbytes, limit);
++    }
++}
++
++#define CUDA_REQUIRE_SHARED_MEMORY_LIMIT(kernel, nbytes) \
++    ggml_cuda_require_shared_memory_limit(CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes), (size_t) (nbytes), #kernel)
++
  #if CUDART_VERSION >= 11010 || defined(GGML_USE_MUSA)
+ #define GGML_CUDA_ASSUME(x) __builtin_assume(x)
+ #else
 --- a/src/ggml-cuda/cross-entropy-loss.cu
 +++ b/src/ggml-cuda/cross-entropy-loss.cu
 @@ -123,8 +123,8 @@
@@ -145,6 +167,46 @@
  
      const uint3 tile_width_fd = init_fastdiv_values(tile_width);
  
+--- a/src/ggml-cuda/mmq-few.cu
++++ b/src/ggml-cuda/mmq-few.cu
+@@ -1330,7 +1330,7 @@
+ 
+     const int warp_size     = ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size;
+     const int nbytes_shared = mmq_few_nbytes_shared(type, ncg, nmt, fp4);
+-    CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q_few<type, ncg, nmt, has_ids, fp4>), nbytes_shared);
++    CUDA_REQUIRE_SHARED_MEMORY_LIMIT((mul_mat_q_few<type, ncg, nmt, has_ids, fp4>), nbytes_shared);
+ 
+     const bool x_is_constant = mmq_few_is_constant(src0);
+ 
+--- a/src/ggml-cuda/mmq.cuh
++++ b/src/ggml-cuda/mmq.cuh
+@@ -1036,7 +1036,7 @@
+ 
+     const dim3 block_dims(warp_size, nwarps, 1);
+ 
+-    CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, has_fusion>), nbytes_shared);
++    CUDA_REQUIRE_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, has_fusion>), nbytes_shared);
+ 
+     const int I_dst = has_fusion ? config.I/2 : config.I; // Rows of dst per tile, see mul_mat_q.
+     const int nti   = (args.nrows_x + I_dst - 1) / I_dst;
+@@ -1094,7 +1094,7 @@
+ 
+     if (force_tiling) {
+         GGML_ASSERT(nti <= 65535);
+-        CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, has_fusion, true>), nbytes_shared);
++        CUDA_REQUIRE_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, has_fusion, true>), nbytes_shared);
+         mul_mat_q<type, J, fallback, prec_src1, has_fusion, true><<<block_nums_xy_tiling, block_dims, nbytes_shared, stream>>>
+             (args.x, (const char *) args.fusion.gate, args.y, args.ids_dst, args.tile_spec, args.dst, nullptr,
+              args.y_scale, args.fusion.glu_op, args.fusion.glu_limit, (const float *) args.fusion.x_scale, (const float *) args.fusion.gate_scale,
+@@ -1147,7 +1147,7 @@
+ #endif
+     if constexpr (has_gb10 && !has_fusion && J == 128) {
+         if (iter_order == MMQ_ITER_ORDER_JIWZ) {
+-            CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, false, false, MMQ_ITER_ORDER_JIWZ>), nbytes_shared);
++            CUDA_REQUIRE_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, false, false, MMQ_ITER_ORDER_JIWZ>), nbytes_shared);
+             kernel = mul_mat_q<type, J, fallback, prec_src1, false, false, MMQ_ITER_ORDER_JIWZ>;
+         }
+     }
 --- a/src/ggml-cuda/softmax.cu
 +++ b/src/ggml-cuda/softmax.cu
 @@ -399,12 +399,21 @@
