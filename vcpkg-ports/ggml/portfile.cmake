@@ -7,7 +7,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO ggml-org/ggml
     REF v${VERSION}
-    SHA512 39a1c100b138ad34c4a7b2b38a3ca5e68877072555b5b663693b53aa10a4abc2889625143d16ada24cb5f8b69ccafa377aa8f7b0b443725c782d46f4a690631b
+    SHA512 cf1f9734a45567683de6620eff59ed230ba39c67bbb1e51891bb913b33240d4ad5703a5d9bc2d34ba2df6467bbfab2503e41f4fe69d3243bd2026390c42c5273
     HEAD_REF master
     PATCHES
         patches/cmake-config.diff
@@ -17,21 +17,26 @@ vcpkg_from_github(
         patches/vulkan-shaders-gen.diff
         patches/vulkan-queue-fetch.diff
         patches/fused_snake.diff
-        patches/cuda-fattn-mask-shared.diff        
+        patches/cuda-conv2d-simt.diff
         patches/vulkan-snake.diff
+        patches/cuda-shared-memory-limit.diff
 )
         # cpu: add fused snake activation (mul -> sin -> sqr -> mul -> add)
         # https://github.com/ServeurpersoCom/ggml/commit/50e7934d92f398c8c1167f2aa62a0212c5de18da
 
-        # cuda: flash-attn mask lookup for a mask shared across Q sequences
-        # https://github.com/ServeurpersoCom/ggml/commit/362e2f3bb6331d8387a0f13f0f67a7f7743bdcc3
-
-        # cuda: conv2d uses SIMT whenever no MMA path is available - dropping patches/cuda-conv2d-simt.diff as only used on sm_75 or lower 
+        # cuda: conv2d uses SIMT whenever no MMA path is available - merged upstream in 1.3.0
         # https://github.com/ServeurpersoCom/ggml/commit/e6b59ff2f127a23b775cb4c3d7e373c131e3aa56
-        # modified: NVIDIA without MMA stages the input as F32 (F16 kernels only) to keep the direct kernel's range
+        # remaining delta (cuda-conv2d-simt.diff): NVIDIA without MMA stages the input as F32 (F16 kernels only) to keep the direct kernel's range
 
         # vulkan: snake dispatches over flat element index with fastdiv channel lookup
         # https://github.com/ServeurpersoCom/ggml/commit/9b044a1dabb929ba14444fab3fdff5ddebe067ee
+
+        # vulkan-shaders-gen.diff: 1.3.0 compiles shaders at runtime with an embedded shaderc that it fetches at configure time;
+        # use the vcpkg shaderc port instead and keep using the prebuilt host vulkan-shaders-gen
+
+        # cuda-shared-memory-limit.diff: CUDA_SET_SHARED_MEMORY_LIMIT no longer aborts when the driver refuses the opt-in
+        # maximum (it does with NVIDIA's DLSS NR, nvngx_dlssnr.dll, in the process); it sets the largest limit the driver
+        # takes and logs the refusal with the kernel's and the device's shared memory figures
 
 vcpkg_replace_string("${SOURCE_PATH}/src/ggml-cpu/CMakeLists.txt"
     "target_compile_options(\${GGML_CPU_FEATS_NAME} PRIVATE -fno-lto)"
@@ -83,7 +88,6 @@ endif()
 
 if("vulkan" IN_LIST FEATURES AND VCPKG_CROSSCOMPILING)
     list(APPEND FEATURE_OPTIONS
-        "-DVulkan_GLSLC_EXECUTABLE=${CURRENT_HOST_INSTALLED_DIR}/tools/shaderc/glslc${VCPKG_HOST_EXECUTABLE_SUFFIX}"
         "-DVULKAN_SHADERS_GEN_EXECUTABLE=${CURRENT_HOST_INSTALLED_DIR}/tools/${PORT}/vulkan-shaders-gen${VCPKG_HOST_EXECUTABLE_SUFFIX}"
     )
 endif()

@@ -3,7 +3,6 @@
   "dependencies": [
     "cuda",
     "glslang",
-    "shaderc",
     "vulkan",
     "spirv-tools",
     "spirv-headers",
@@ -12,11 +11,7 @@
   ],
   "overrides": [
     { "name": "cuda", "version": "10.1#13" },
-    { "name": "blas", "version": "2023-04-14#6" },
-    { "name": "cblas", "version": "2025-10-29" },
     { "name": "glslang", "version": "16.7.0" },
-    { "name": "openblas", "version": "0.3.34" },
-    { "name": "shaderc", "version": "2026.2" },
     { "name": "vulkan", "version": "2023-12-17" },
     { "name": "vulkan-headers", "version": "1.4.363.0" },
     { "name": "vulkan-loader", "version": "1.4.363.0" },

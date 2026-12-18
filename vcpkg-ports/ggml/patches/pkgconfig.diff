@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index ff567c0..74aa0be 100644
+index 9051be8..102d370 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -380,6 +380,7 @@ set(variable_set_statements
+@@ -387,6 +387,7 @@ set(variable_set_statements
  set(GGML_SHARED_LIB ${BUILD_SHARED_LIBS})
  
  get_cmake_property(all_variables VARIABLES)
@@ -127,7 +127,7 @@ index 5b46b79..b967075 100644
  else()
      message(FATAL_ERROR "BLAS not found, please refer to "
 diff --git a/src/ggml-cpu/CMakeLists.txt b/src/ggml-cpu/CMakeLists.txt
-index 172789b..dd7b232 100644
+index 5069c81..2fc20f5 100644
 --- a/src/ggml-cpu/CMakeLists.txt
 +++ b/src/ggml-cpu/CMakeLists.txt
 @@ -61,6 +61,9 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
@@ -162,7 +162,7 @@ index 172789b..dd7b232 100644
          message(STATUS "ARM detected")
          list(APPEND GGML_CPU_SOURCES
 diff --git a/src/ggml-metal/CMakeLists.txt b/src/ggml-metal/CMakeLists.txt
-index 0ecc07c..1ed8276 100644
+index 587ff56..d1987bd 100644
 --- a/src/ggml-metal/CMakeLists.txt
 +++ b/src/ggml-metal/CMakeLists.txt
 @@ -21,6 +21,11 @@ target_link_libraries(ggml-metal PRIVATE
@@ -178,10 +178,10 @@ index 0ecc07c..1ed8276 100644
      add_compile_definitions(GGML_METAL_NDEBUG)
  endif()
 diff --git a/src/ggml-opencl/CMakeLists.txt b/src/ggml-opencl/CMakeLists.txt
-index 66d32a8..4f0e133 100644
+index e5bfc0c..e910a2b 100644
 --- a/src/ggml-opencl/CMakeLists.txt
 +++ b/src/ggml-opencl/CMakeLists.txt
-@@ -9,6 +9,7 @@ ggml_add_backend_library(${TARGET_NAME}
+@@ -76,6 +76,7 @@ ggml_add_backend_library(${TARGET_NAME}
                           cl-program-cache.h
                           ../../include/ggml-opencl.h)
  target_link_libraries(${TARGET_NAME} PRIVATE ${OpenCL_LIBRARIES})
@@ -190,18 +190,18 @@ index 66d32a8..4f0e133 100644
  
  if (GGML_OPENCL_PROFILING)
 diff --git a/src/ggml-vulkan/CMakeLists.txt b/src/ggml-vulkan/CMakeLists.txt
-index d8fa6ef..1609b0d 100644
+index 708b0d1..2d4f476 100644
 --- a/src/ggml-vulkan/CMakeLists.txt
 +++ b/src/ggml-vulkan/CMakeLists.txt
-@@ -132,6 +132,11 @@ if (Vulkan_FOUND)
-     )
+@@ -52,6 +52,11 @@ set_target_properties(ggml-vulkan PROPERTIES
+                       VISIBILITY_INLINES_HIDDEN ON)
  
-     target_link_libraries(ggml-vulkan PRIVATE Vulkan::Vulkan SPIRV-Headers::SPIRV-Headers)
-+    if(ANDROID)
-+        set(GGML_PKGCONFIG_LIBS_PRIVATE "${GGML_PKGCONFIG_LIBS_PRIVATE} -lvulkan" PARENT_SCOPE)
-+    else()
-+        set(GGML_PKGCONFIG_REQUIRES_PRIVATE "${GGML_PKGCONFIG_REQUIRES_PRIVATE} vulkan" PARENT_SCOPE)
-+    endif()
-     target_include_directories(ggml-vulkan PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+ target_link_libraries(ggml-vulkan PRIVATE Vulkan::Vulkan)
++if(ANDROID)
++    set(GGML_PKGCONFIG_LIBS_PRIVATE "${GGML_PKGCONFIG_LIBS_PRIVATE} -lvulkan" PARENT_SCOPE)
++else()
++    set(GGML_PKGCONFIG_REQUIRES_PRIVATE "${GGML_PKGCONFIG_REQUIRES_PRIVATE} vulkan" PARENT_SCOPE)
++endif()
+ target_include_directories(ggml-vulkan PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
  
-     # Workaround to the "can't dereference invalidated vector iterator" bug in clang-cl debug build
+ if (GGML_VULKAN_CHECK_RESULTS)

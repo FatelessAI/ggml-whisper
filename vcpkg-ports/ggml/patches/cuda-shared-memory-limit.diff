@@ -1,0 +1,72 @@
+--- a/src/ggml-cuda/common.cuh
++++ b/src/ggml-cuda/common.cuh
+@@ -157,7 +157,59 @@
+ 
+ #define CUDA_CHECK(err) CUDA_CHECK_GEN(err, cudaSuccess, cudaGetErrorString)
+ 
+-#if !defined(GGML_USE_HIP)
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++// Raises a kernel's dynamic shared memory limit to nbytes. The driver can refuse a limit it takes in another process:
++// with NVIDIA's DLSS NR (nvngx_dlssnr.dll) loaded in the process, cudaFuncSetAttribute answers the opt-in maximum
++// with cudaErrorInvalidValue. A refusal is not fatal: the largest limit the driver takes between the kernel's current
++// one and nbytes is set instead, and the refusal is logged (once per kernel and device, as the macro calls this once).
++// A launch that needs more than the kernel got still fails at its own error check.
++static void ggml_cuda_set_shared_memory_limit(const void * kernel, const size_t nbytes, const char * name, const int device) {
++    const cudaError_t err = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) nbytes);
++    if (err == cudaSuccess) {
++        return;
++    }
++    (void) cudaGetLastError(); // not sticky: cleared so the next launch's check does not report it
++
++    cudaFuncAttributes attr     = {};
++    const cudaError_t  attr_err = cudaFuncGetAttributes(&attr, kernel);
++    int optin    = 0;
++    int reserved = 0;
++    (void) cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
++    (void) cudaDeviceGetAttribute(&reserved, cudaDevAttrReservedSharedMemoryPerBlock, device);
++    (void) cudaGetLastError();
++
++    // lo is a limit the kernel has (its current one), hi one the driver refused; the gap is halved to 256 bytes.
++    const size_t step = 256;
++    size_t       lo   = attr_err == cudaSuccess ? (size_t) attr.maxDynamicSharedSizeBytes : 0;
++    size_t       hi   = nbytes;
++    while (hi > lo + step) {
++        const size_t mid = lo + (hi - lo) / 2;
++        if (cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) mid) == cudaSuccess) {
++            lo = mid;
++        } else {
++            (void) cudaGetLastError();
++            hi = mid;
++        }
++    }
++
++    GGML_LOG_WARN("%s: device %d refused a dynamic shared memory limit of %zu bytes for %s (%s); kernel: static %zu, "
++                  "max dynamic %d, binary %d, ptx %d (attributes: %s); device: opt-in %d, reserved %d; the kernel's "
++                  "limit is now %zu bytes\n",
++                  __func__, device, nbytes, name, cudaGetErrorString(err), (size_t) attr.sharedSizeBytes,
++                  attr.maxDynamicSharedSizeBytes, attr.binaryVersion, attr.ptxVersion, cudaGetErrorString(attr_err),
++                  optin, reserved, lo);
++}
++
++#    define CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes)                                                       \
++        do {                                                                                                   \
++            static bool shared_memory_limit_raised[GGML_CUDA_MAX_DEVICES] = { false };                         \
++            const int   id                                                = ggml_cuda_get_device();            \
++            if (!shared_memory_limit_raised[id]) {                                                             \
++                ggml_cuda_set_shared_memory_limit((const void *) (kernel), (nbytes), #kernel, id);             \
++                shared_memory_limit_raised[id] = true;                                                         \
++            }                                                                                                  \
++        } while (0)
++#elif !defined(GGML_USE_HIP)
+ #    define CUDA_SET_SHARED_MEMORY_LIMIT(kernel, nbytes)                                                       \
+         do {                                                                                                   \
+             static bool shared_memory_limit_raised[GGML_CUDA_MAX_DEVICES] = { false };                         \
+@@ -172,7 +224,7 @@
+         do {                                             \
+             GGML_UNUSED(nbytes);                         \
+         } while (0)
+-#endif // !defined(GGML_USE_HIP)
++#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+ 
+ #if CUDART_VERSION >= 11010 || defined(GGML_USE_MUSA)
+ #define GGML_CUDA_ASSUME(x) __builtin_assume(x)
